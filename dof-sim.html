@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>6-DOF Motion Simulator</title>
+<meta name="claude:search" content="An interactive rigid-body simulator where you choose 1 to 6 degrees of freedom: surge, sway, heave, roll, pitch and yaw. Lock or free each axis, fly the body with keys or on-screen thrusters, and watch it move in a 3D bay with rails, rotation rings and live per-axis traces. Includes presets from a rail cart to a free-floating spacecraft and an intermediate-axis (tennis racket) flip demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday technical toy: calm, exact, a lab instrument
+   IDEA a motion-test rig: one big 3D bay plus a channel strip per axis, like a test bench console
+   PICTURE the live rigid body in the bay, rails for free translations, rings for free rotations, thruster flames
+   COLOUR aluminium ground, black ink, orange pointer accent; x/y/z axes in red, green, blue
+   TYPE Geist 700 for titles and the DOF count, Geist text, Geist Mono readouts
+   LAYOUT laptop: bay fills the left, channel console at full height on the right; phone: title, bay, channels */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f7f7f8,#1d1e21);--sky:light-dark(#f2f3f4,#0f1012);--ink:light-dark(#111214,#ececee);--muted:light-dark(#5b5f66,#9a9ea6);--line:light-dark(#cbcdd1,#303237);--grid:light-dark(#cfd1d5,#26282c);--hull:light-dark(#d6d8dc,#b9bcc2);--dark:light-dark(#2b2d31,#4a4d54);--accent:#ff4f00;--x:light-dark(#d8342a,#ff6a5e);--y:light-dark(#168a49,#3ccf7d);--z:light-dark(#2a63d4,#6f9eff)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 440px;height:100%}
+.stage{display:flex;flex-direction:column;min-height:0;padding:16px 0 16px 16px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:8px 20px;flex-wrap:wrap;padding:0 4px 12px}
+h1{margin:0;font-size:clamp(26px,3vw,36px);line-height:1.05;letter-spacing:-.02em;font-weight:700}
+.dof{display:flex;align-items:baseline;gap:8px;color:var(--muted);font-size:15px}
+.dof b{font:700 clamp(34px,4vw,48px)/1 Geist,system-ui,sans-serif;color:var(--accent);font-variant-numeric:tabular-nums}
+.dof span:last-child{color:var(--ink);font-weight:600}
+.fig{position:relative;flex:1;min-height:300px;border-radius:14px;overflow:hidden;background:var(--sky);border:1px solid var(--line)}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.fig canvas:active{cursor:grabbing}
+.hud{position:absolute;left:12px;bottom:12px;display:grid;grid-template-columns:auto auto;gap:0 14px;font:13px/1.5 "Geist Mono",ui-monospace,monospace;background:color-mix(in srgb,var(--panel) 90%,transparent);padding:8px 12px;border-radius:10px;border:1px solid var(--line);pointer-events:none}
+.hud span:nth-child(odd){color:var(--muted)}
+.hud span:nth-child(even){text-align:right;white-space:nowrap}
+.hint{position:absolute;right:12px;top:10px;font-size:13px;color:var(--muted);pointer-events:none}
+.paused{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;padding:4px 12px;border-radius:20px;display:none}
+.panel{overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.panel>*{flex:none}
+.seg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:var(--panel);padding:4px;border-radius:12px;border:1px solid var(--line)}
+.seg button{height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:600 18px Geist,system-ui,sans-serif;cursor:pointer}
+.seg button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+.desc{margin:0;font-size:15px;color:var(--muted);min-height:3em}
+.desc b{color:var(--ink)}
+.rows{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 86px 72px auto;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.tog{display:flex;align-items:center;gap:10px;background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:4px 0;min-height:44px;text-align:left;border-radius:8px}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--line);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0004;transition:transform .15s}
+.tog[aria-pressed=true] .sw{background:var(--c)}
+.tog[aria-pressed=true] .sw::after{transform:translateX(14px)}
+.nm b{display:block;font-weight:600;line-height:1.2}
+.nm small{color:var(--muted);font-size:13px;white-space:nowrap}
+.val{font:500 14px/1.3 "Geist Mono",ui-monospace,monospace;text-align:right;white-space:nowrap}
+.val small{display:block;color:var(--muted);font-size:13px}
+.row canvas{width:72px;height:34px;display:block}
+.pm{display:flex;gap:4px}
+.pm button{width:40px;height:40px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:600 20px/1 Geist,system-ui,sans-serif;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.pm button.on{background:var(--c);border-color:var(--c);color:#fff}
+.row.off .val,.row.off canvas,.row.off .pm{opacity:.4}
+.row.off .nm b{color:var(--muted)}
+.acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.btn{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 15px Geist,system-ui,sans-serif;cursor:pointer;padding:6px 10px}
+.btn:hover{border-color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.set{display:grid;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.r{display:grid;grid-template-columns:6.5em minmax(0,1fr) 4.8em;align-items:center;gap:10px;font-size:15px}
+.r.sel{grid-template-columns:6.5em minmax(0,1fr)}
+.r output{font:500 14px "Geist Mono",ui-monospace,monospace;text-align:right;white-space:nowrap}
+input[type=range]{accent-color:var(--accent);width:100%;height:28px;margin:0}
+select{font:16px Geist,system-ui,sans-serif;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.chk{display:flex;align-items:center;gap:10px;font-size:15px;min-height:36px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--accent);margin:0}
+.inert{font:13px "Geist Mono",ui-monospace,monospace;color:var(--muted)}
+.keys{font-size:13px;color:var(--muted);margin:0}
+kbd{font:12px "Geist Mono",ui-monospace,monospace;background:var(--panel);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:900px){html,body{height:auto}.app{display:block;height:auto}.stage{padding:16px 16px 0}.fig{height:58vh;flex:none}.panel{overflow:visible}}
+@media(max-width:480px){.row{grid-template-columns:minmax(0,1fr) 86px auto}.row canvas{display:none}.hud{font-size:12px}.hint{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="stage">
+    <div class="top">
+      <h1>Degrees-of-freedom simulator</h1>
+      <div class="dof"><b id="dofN">6</b><span>DOF</span><span id="preset">Free rigid body</span></div>
+    </div>
+    <div class="fig">
+      <canvas id="cv" aria-label="3D view of the simulated rigid body"></canvas>
+      <div class="hud" id="hud"></div>
+      <div class="hint">Drag to orbit · scroll to zoom</div>
+      <div class="paused" id="pausedTag">Paused</div>
+    </div>
+  </section>
+  <aside class="panel">
+    <div class="seg" id="seg" role="group" aria-label="Number of degrees of freedom"></div>
+    <p class="desc" id="desc"></p>
+    <div class="rows" id="rows"></div>
+    <div class="acts">
+      <button class="btn pri" id="pause">Pause</button>
+      <button class="btn" id="reset">Reset</button>
+      <button class="btn" id="kick">Random kick</button>
+      <button class="btn" id="tumble">Intermediate-axis flip</button>
+    </div>
+    <div class="set">
+      <label class="r sel" for="shape"><span>Body</span><select id="shape"></select></label>
+      <div class="inert" id="inert"></div>
+      <label class="r" for="mass"><span>Mass</span><input type="range" id="mass" min="2" max="50" step="1"><output id="massO"></output></label>
+      <label class="r" for="thr"><span>Thrust</span><input type="range" id="thr" min="5" max="80" step="1"><output id="thrO"></output></label>
+      <label class="r" for="damp"><span>Damping</span><input type="range" id="damp" min="0" max="1" step="0.01"><output id="dampO"></output></label>
+      <label class="r" for="ts"><span>Time scale</span><input type="range" id="ts" min="0.25" max="2" step="0.25"><output id="tsO"></output></label>
+      <label class="chk" for="spring"><input type="checkbox" id="spring"> Spring pulls back to origin</label>
+      <label class="chk" for="follow"><input type="checkbox" id="follow"> Camera follows the body</label>
+    </div>
+    <p class="keys">Keys: <kbd>W</kbd>/<kbd>S</kbd> surge, <kbd>A</kbd>/<kbd>D</kbd> sway, <kbd>R</kbd>/<kbd>F</kbd> heave, <kbd>E</kbd>/<kbd>Q</kbd> roll, <kbd>I</kbd>/<kbd>K</kbd> pitch, <kbd>J</kbd>/<kbd>L</kbd> yaw, <kbd>1</kbd>–<kbd>6</kbd> DOF preset, <kbd>Space</kbd> pause, <kbd>0</kbd> reset. Axes: x forward, y left, z up; rates are body rates. Zero gravity.</p>
+  </aside>
+</div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const AX=[
+ {n:'Surge',s:'along x',c:'x',k:['W','S']},
+ {n:'Sway',s:'along y',c:'y',k:['A','D']},
+ {n:'Heave',s:'along z',c:'z',k:['R','F']},
+ {n:'Roll',s:'about x',c:'x',k:['E','Q']},
+ {n:'Pitch',s:'about y',c:'y',k:['I','K']},
+ {n:'Yaw',s:'about z',c:'z',k:['J','L']}];
+const PRE=[null,
+ {m:[1,0,0,0,0,0],n:'Rail cart',d:'Moves only along x, like a cart on a track. Every rotation is locked.'},
+ {m:[1,1,0,0,0,0],n:'Planar slider',d:'Slides anywhere in the x–y plane but never turns, like a puck held square.'},
+ {m:[1,1,0,0,0,1],n:'Planar vehicle',d:'x, y and heading: the classic 3-DOF model for cars, ships and hovercraft. Thrust follows the nose.'},
+ {m:[1,1,1,0,0,1],n:'Hover / ROV',d:'Adds vertical motion. Roll and pitch stay level, like a self-righting underwater vehicle or a simple drone model.'},
+ {m:[1,1,1,0,1,1],n:'Five-axis',d:'Adds pitch. Only roll is held, so the wings stay level while the nose points anywhere.'},
+ {m:[1,1,1,1,1,1],n:'Free rigid body',d:'Every axis free, like a spacecraft. Rotations couple through the inertia tensor (gyroscopic terms).'}];
+const SHAPES={slab:{n:'Slab 2×1.2×0.5 m',d:[2,1.2,0.5]},cube:{n:'Cube 1.2 m',d:[1.2,1.2,1.2]},rod:{n:'Rod 2.6×0.5×0.5 m',d:[2.6,0.5,0.5]}};
+const WN=0.8,FZ=-3,LIGHT=norm([-0.4,-0.5,0.78]);
+const KEYS={w:[0,1],s:[0,-1],a:[1,1],d:[1,-1],r:[2,1],f:[2,-1],e:[3,1],q:[3,-1],i:[4,1],k:[4,-1],j:[5,1],l:[5,-1]};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function add(a,b){return[a[0]+b[0],a[1]+b[1],a[2]+b[2]]}
+function sub(a,b){return[a[0]-b[0],a[1]-b[1],a[2]-b[2]]}
+function scl(a,s){return[a[0]*s,a[1]*s,a[2]*s]}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function norm(a){const l=Math.hypot(...a)||1;return scl(a,1/l)}
+function lerp(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]}
+function mv(R,v){return[R[0]*v[0]+R[1]*v[1]+R[2]*v[2],R[3]*v[0]+R[4]*v[1]+R[5]*v[2],R[6]*v[0]+R[7]*v[1]+R[8]*v[2]]}
+function rotM(q){const[w,x,y,z]=q;return[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y),2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x),2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]}
+function qFromE(e){const cr=Math.cos(e[0]/2),sr=Math.sin(e[0]/2),cp=Math.cos(e[1]/2),sp=Math.sin(e[1]/2),cy=Math.cos(e[2]/2),sy=Math.sin(e[2]/2);
+ return[cr*cp*cy+sr*sp*sy,sr*cp*cy-cr*sp*sy,cr*sp*cy+sr*cp*sy,cr*cp*sy-sr*sp*cy]}
+function eFromQ(q){const[w,x,y,z]=q;return[Math.atan2(2*(w*x+y*z),1-2*(x*x+y*y)),Math.asin(Math.max(-1,Math.min(1,2*(w*y-z*x)))),Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))]}
+function wrap(a){a=(a+Math.PI)%(2*Math.PI);if(a<0)a+=2*Math.PI;return a-Math.PI}
+const E=[[1,0,0],[0,1,0],[0,0,1]];
+
+const cfg={free:[1,1,1,1,1,1],shape:'slab',mass:10,damp:0.12,thr:20,ts:1,spring:true,follow:false};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem('dofsim.cfg')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('dofsim.cfg',JSON.stringify(cfg))}catch(e){}};
+const S={p:[0,0,0],v:[0.9,-0.5,0.35],q:[1,0,0,0],eul:[0,0,0],w:[0.5,0.35,0.6],mode:'q',t:0};
+let paused=false,msg='',trail=[],trailT=0;
+const held=new Set(),btnIn=[0,0,0,0,0,0];
+const HN=300,hist=AX.map(()=>new Float32Array(HN)),histN={i:0,n:0};let lastSample=0;
+
+const dims=()=>SHAPES[cfg.shape].d;
+function inertia(){const[L,W,H]=dims(),m=cfg.mass;return[m/12*(W*W+H*H),m/12*(L*L+H*H),m/12*(L*L+W*W)]}
+function inputs(){const u=btnIn.slice();for(const k of held){const m=KEYS[k];if(m)u[m[0]]+=m[1]}return u.map(x=>Math.max(-1,Math.min(1,x)))}
+
+function step(h){
+ const f=cfg.free,m=cfg.mass,I=inertia(),u=inputs(),k=cfg.damp;
+ const allRot=f[3]&&f[4]&&f[5];
+ if(allRot){if(S.mode!=='q'){S.q=qFromE(S.eul);S.mode='q'}}
+ else{if(S.mode!=='e'){S.eul=eFromQ(S.q);S.mode='e'}S.q=qFromE(S.eul)}
+ const R=rotM(S.q);
+ const Fw=mv(R,[u[0]*cfg.thr,u[1]*cfg.thr,u[2]*cfg.thr]);
+ for(let i=0;i<3;i++){
+  if(!f[i]){S.v[i]=0;continue}
+  const a=Fw[i]/m-k*S.v[i]-(cfg.spring?WN*WN*S.p[i]:0);
+  S.v[i]+=a*h;S.p[i]+=S.v[i]*h;
+ }
+ const tor=cfg.thr*0.3,sg=S.q[0]<0?-1:1,w=S.w;
+ const tq=[0,1,2].map(i=>u[3+i]*tor-(cfg.spring?I[i]*WN*WN*2*sg*S.q[i+1]:0));
+ const Iw=[I[0]*w[0],I[1]*w[1],I[2]*w[2]],g=cross(w,Iw);
+ const ws=[0,1,2].map(i=>w[i]+h*((tq[i]-g[i])/I[i]-k*w[i]));
+ if(allRot){
+  S.w=ws;const[qw,qx,qy,qz]=S.q,[a,b,c]=ws;
+  const nq=[qw+h*0.5*(-qx*a-qy*b-qz*c),qx+h*0.5*(qw*a+qy*c-qz*b),qy+h*0.5*(qw*b+qz*a-qx*c),qz+h*0.5*(qw*c+qx*b-qy*a)];
+  const l=Math.hypot(...nq);S.q=nq.map(x=>x/l);
+ }else{
+  // constrained: project body rates onto the free Euler-rate directions in the inertia metric (Gauss principle)
+  const[ph,th]=S.eul,cols=[[1,0,0],[0,Math.cos(ph),-Math.sin(ph)],[-Math.sin(th),Math.cos(th)*Math.sin(ph),Math.cos(th)*Math.cos(ph)]];
+  const idx=[0,1,2].filter(i=>f[3+i]),C=idx.map(i=>cols[i]);
+  const ip=(a,b)=>a[0]*I[0]*b[0]+a[1]*I[1]*b[1]+a[2]*I[2]*b[2];
+  let x=[];
+  if(C.length===1)x=[ip(C[0],ws)/ip(C[0],C[0])];
+  else if(C.length===2){const a=ip(C[0],C[0])+1e-9,b=ip(C[0],C[1]),d=ip(C[1],C[1])+1e-9,r0=ip(C[0],ws),r1=ip(C[1],ws),det=a*d-b*b;x=[(d*r0-b*r1)/det,(a*r1-b*r0)/det]}
+  let nw=[0,0,0];C.forEach((c,j)=>{nw=add(nw,scl(c,x[j]));S.eul[idx[j]]+=x[j]*h});
+  S.w=nw;S.q=qFromE(S.eul);
+ }
+ S.t+=h;trailT+=h;
+ if(trailT>0.05){trailT=0;trail.push(S.p.slice());if(trail.length>400)trail.shift()}
+}
+
+function angles(){return S.mode==='q'?eFromQ(S.q):S.eul.map(wrap)}
+
+// ---- UI build ----
+$('#seg').innerHTML=[1,2,3,4,5,6].map(n=>`<button id="n${n}" aria-pressed="false" title="${PRE[n].n}">${n}</button>`).join('');
+$('#rows').innerHTML=AX.map((a,i)=>`<div class="row" id="r${i}" style="--c:var(--${a.c})">
+<button class="tog" id="t${i}" aria-pressed="true"><span class="sw"></span><span class="nm"><b>${a.n}</b><small>${a.s} · ${a.k[0]}/${a.k[1]}</small></span></button>
+<div class="val"><span id="v${i}">0</span><small id="d${i}">0</small></div>
+<canvas id="c${i}"></canvas>
+<div class="pm"><button id="m${i}" aria-label="${a.n} negative">−</button><button id="p${i}" aria-label="${a.n} positive">+</button></div></div>`).join('');
+$('#shape').innerHTML=Object.entries(SHAPES).map(([k,s])=>`<option value="${k}">${s.n}</option>`).join('');
+
+function presetOf(f){for(let n=1;n<=6;n++)if(PRE[n].m.every((v,i)=>v===f[i]))return n;return 0}
+function syncDof(){
+ const n=cfg.free.reduce((a,b)=>a+b,0),p=presetOf(cfg.free);
+ $('#dofN').textContent=n;
+ $('#preset').textContent=p?PRE[p].n:'Custom';
+ for(let k=1;k<=6;k++)$('#n'+k).setAttribute('aria-pressed',String(k===p));
+ AX.forEach((a,i)=>{$('#t'+i).setAttribute('aria-pressed',String(!!cfg.free[i]));$('#r'+i).classList.toggle('off',!cfg.free[i])});
+ const fr=AX.filter((a,i)=>cfg.free[i]).map(a=>a.n.toLowerCase());
+ $('#desc').innerHTML=msg||(p?`<b>${PRE[p].n}.</b> ${PRE[p].d}`:n?`<b>Custom.</b> Free: ${fr.join(', ')}.`:'<b>0 DOF.</b> Everything is locked; the body cannot move.');
+}
+function setPreset(n){cfg.free=PRE[n].m.slice();msg='';syncDof();save()}
+for(let n=1;n<=6;n++)$('#n'+n).addEventListener('click',()=>setPreset(n));
+AX.forEach((a,i)=>{
+ $('#t'+i).addEventListener('click',()=>{cfg.free[i]=cfg.free[i]?0:1;msg='';syncDof();save()});
+ for(const[id,s]of[['m',-1],['p',1]]){const b=$('#'+id+i);
+  const on=e=>{btnIn[i]=s;b.classList.add('on');try{b.setPointerCapture(e.pointerId)}catch(_){}};
+  const off=()=>{if(btnIn[i]===s)btnIn[i]=0;b.classList.remove('on')};
+  b.addEventListener('pointerdown',on);for(const ev of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,off);
+  b.addEventListener('contextmenu',e=>e.preventDefault());}
+});
+const RNG={mass:[v=>v+' kg'],thr:[v=>v+' N'],damp:[v=>(+v).toFixed(2)+' /s'],ts:[v=>v+'×']};
+for(const id in RNG){const el=$('#'+id),o=$('#'+id+'O');el.value=cfg[id];o.textContent=RNG[id][0](el.value);
+ el.addEventListener('input',()=>{cfg[id]=+el.value;o.textContent=RNG[id][0](el.value);if(id==='mass')syncInert();save()})}
+function syncInert(){const I=inertia();$('#inert').textContent=`I = ${I.map(v=>v.toFixed(2)).join(', ')} kg·m² (x, y, z)`}
+$('#shape').value=cfg.shape;$('#shape').addEventListener('change',e=>{cfg.shape=e.target.value;syncInert();save()});
+for(const id of['spring','follow']){const el=$('#'+id);el.checked=cfg[id];el.addEventListener('change',()=>{cfg[id]=el.checked;save()})}
+function setPause(p){paused=p;$('#pause').textContent=p?'Resume':'Pause';$('#pausedTag').style.display=p?'block':'none'}
+function reset(){S.p=[0,0,0];S.v=[0,0,0];S.q=[1,0,0,0];S.eul=[0,0,0];S.w=[0,0,0];S.t=0;trail=[];histN.n=0;msg='';syncDof()}
+$('#pause').addEventListener('click',()=>setPause(!paused));
+$('#reset').addEventListener('click',reset);
+$('#kick').addEventListener('click',()=>{const r=()=>Math.random()*2-1;for(let i=0;i<3;i++)if(cfg.free[i])S.v[i]+=r()*1.2;for(let i=0;i<3;i++)if(cfg.free[3+i])S.w[i]+=r()*1.2;
+ if(!cfg.free.some(Boolean)){msg='<b>Nothing moved.</b> Every axis is locked, so the kick has nowhere to go.';syncDof()}});
+$('#tumble').addEventListener('click',()=>{reset();cfg.free=[1,1,1,1,1,1];cfg.shape='slab';cfg.spring=false;cfg.damp=0;
+ $('#shape').value='slab';$('#spring').checked=false;$('#damp').value=0;$('#dampO').textContent='0.00 /s';syncInert();
+ S.w=[0.02,3,0.02];setPause(false);msg='<b>Intermediate-axis flip.</b> Spinning about pitch, the middle of the three inertias, is unstable: the slab flips over and back while the angular momentum |H| stays constant.';syncDof();save()});
+
+addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target.tagName,k=e.key.toLowerCase();
+ if(t==='SELECT'||t==='INPUT'&&e.target.type!=='range'&&e.target.type!=='checkbox')return;
+ if(KEYS[k]){held.add(k);e.preventDefault()}
+ else if(k>='1'&&k<='6')setPreset(+k);
+ else if(k==='0')reset();
+ else if(k===' '&&t!=='BUTTON'){setPause(!paused);e.preventDefault()}
+});
+addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
+addEventListener('blur',()=>held.clear());
+
+// ---- colours ----
+const C={},probe=document.createElement('div');probe.style.cssText='position:absolute;width:0;height:0;overflow:hidden';
+const CK=['sky','ink','muted','grid','hull','dark','accent','x','y','z','line'];
+probe.innerHTML=CK.map(k=>`<i style="color:var(--${k})"></i>`).join('');document.body.appendChild(probe);
+function readC(){CK.forEach((k,i)=>{C[k]=(getComputedStyle(probe.children[i]).color.match(/[\d.]+/g)||[0,0,0]).slice(0,3).map(Number)})}
+readC();
+const themeObs=new MutationObserver(readC);themeObs.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',readC);
+const css=(c,a=1)=>`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+
+// ---- mesh ----
+function mesh(){const[L,W,H]=dims(),x0=-L/2,x1=L*0.18,x2=L/2,w=W/2,h=H/2,wn=w*0.35,hn=h*0.45;
+ const b=[[x0,-w,-h],[x0,w,-h],[x0,w,h],[x0,-w,h]],f=[[x1,-w,-h],[x1,w,-h],[x1,w,h],[x1,-w,h]],t=[[x2,-wn,-hn],[x2,wn,-hn],[x2,wn,hn],[x2,-wn,hn]];
+ return[{v:b,c:'hull'},{v:[b[0],f[0],f[1],b[1]],c:'hull'},{v:[b[3],b[2],f[2],f[3]],c:'hull'},{v:[b[1],f[1],f[2],b[2]],c:'hull'},{v:[b[0],b[3],f[3],f[0]],c:'hull'},
+  {v:[f[0],t[0],t[1],f[1]],c:'accent'},{v:[f[3],f[2],t[2],t[3]],c:'accent'},{v:[f[1],t[1],t[2],f[2]],c:'accent'},{v:[f[0],f[3],t[3],t[0]],c:'accent'},{v:t,c:'accent'},
+  {v:[[x0,0,h],[x0+L*0.3,0,h],[x0,0,h+Math.max(0.35,H*0.9)]],c:'dark',two:1}]}
+
+// ---- 3D view ----
+const cv=$('#cv'),ctx=cv.getContext('2d'),cam={az:-0.75,el:0.38,d:8.5};
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;cam.az-=(e.clientX-drag[0])*0.008;cam.el=Math.max(-0.2,Math.min(1.45,cam.el+(e.clientY-drag[1])*0.006));drag=[e.clientX,e.clientY]});
+for(const ev of['pointerup','pointercancel'])cv.addEventListener(ev,()=>drag=null);
+cv.addEventListener('wheel',e=>{e.preventDefault();cam.d=Math.max(4,Math.min(40,cam.d*Math.exp(e.deltaY*0.001)))},{passive:false});
+
+function render(){
+ const W=cv.clientWidth,H=cv.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
+ if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=css(C.sky);ctx.fillRect(0,0,W,H);
+ const R=rotM(S.q),P=S.p,tg=cfg.follow?P:[0,0,0],ce=Math.cos(cam.el);
+ const eye=[tg[0]+cam.d*ce*Math.cos(cam.az),tg[1]+cam.d*ce*Math.sin(cam.az),tg[2]+cam.d*Math.sin(cam.el)];
+ const fw=norm(sub(tg,eye)),rt=norm(cross(fw,[0,0,1])),up=cross(rt,fw),F=Math.min(W,H)*1.15,NZ=0.2;
+ const tc=p=>{const d=sub(p,eye);return[dot(d,rt),dot(d,up),dot(d,fw)]};
+ const pr=c=>[W/2+F*c[0]/c[2],H/2-F*c[1]/c[2]];
+ const line=(a,b,col,lw,al,dash)=>{let A=tc(a),B=tc(b);if(A[2]<NZ&&B[2]<NZ)return;
+  if(A[2]<NZ)A=lerp(A,B,(NZ-A[2])/(B[2]-A[2]));else if(B[2]<NZ)B=lerp(B,A,(NZ-B[2])/(A[2]-B[2]));
+  const a2=pr(A),b2=pr(B);ctx.strokeStyle=css(col,al);ctx.lineWidth=lw;ctx.setLineDash(dash||[]);ctx.beginPath();ctx.moveTo(a2[0],a2[1]);ctx.lineTo(b2[0],b2[1]);ctx.stroke()};
+ ctx.lineCap='round';
+ const gx=Math.round(tg[0]/2)*2,gy=Math.round(tg[1]/2)*2;
+ for(let i=-12;i<=12;i++){line([gx+i*2,gy-24,FZ],[gx+i*2,gy+24,FZ],C.grid,1,1);line([gx-24,gy+i*2,FZ],[gx+24,gy+i*2,FZ],C.grid,1,1)}
+ line([-0.7,0,FZ],[0.7,0,FZ],C.accent,2,.9);line([0,-0.7,FZ],[0,0.7,FZ],C.accent,2,.9);
+ line(P,[P[0],P[1],FZ],C.muted,1,.8,[4,4]);
+ const fc=tc([P[0],P[1],FZ]);if(fc[2]>NZ){const s=pr(fc);ctx.fillStyle=css(C.muted,.6);ctx.beginPath();ctx.ellipse(s[0],s[1],Math.max(2,F*0.5/fc[2]),Math.max(1,F*0.18/fc[2]),0,0,7);ctx.fill()}
+ const col=['x','y','z'];
+ for(let i=0;i<3;i++)if(cfg.free[i])line(add(P,scl(E[i],-12)),add(P,scl(E[i],12)),C[col[i]],2,.5);
+ for(let i=1;i<trail.length;i++)line(trail[i-1],trail[i],C.accent,2,.15+.55*i/trail.length);
+ const faces=[];
+ for(const m of mesh()){const wv=m.v.map(v=>add(P,mv(R,v))),cs=wv.map(tc);if(cs.some(c=>c[2]<NZ))continue;
+  let n=norm(cross(sub(wv[1],wv[0]),sub(wv[2],wv[0])));const cen=scl(wv.reduce(add),1/wv.length);
+  if(m.two){if(dot(n,sub(eye,cen))<0)n=scl(n,-1)}else{if(dot(n,sub(cen,P))<0)n=scl(n,-1);if(dot(n,sub(eye,cen))<=0)continue}
+  const sh=0.5+0.5*Math.max(0,dot(n,LIGHT));faces.push({z:cs.reduce((s,c)=>s+c[2],0)/cs.length,p:cs.map(pr),c:C[m.c].map(x=>x*sh)})}
+ faces.sort((a,b)=>b.z-a.z);ctx.setLineDash([]);ctx.lineJoin='round';
+ for(const f of faces){ctx.beginPath();f.p.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle=css(f.c);ctx.fill();ctx.strokeStyle=css(C.ink,.3);ctx.lineWidth=1;ctx.stroke()}
+ const dm=dims(),rr=Math.max(...dm)*0.62+0.25;
+ for(let a=0;a<3;a++){if(!cfg.free[3+a])continue;const e1=E[(a+1)%3],e2=E[(a+2)%3];let prev=null;
+  for(let k=0;k<=48;k++){const t=k/48*Math.PI*2,pt=add(P,mv(R,add(scl(e1,rr*Math.cos(t)),scl(e2,rr*Math.sin(t)))));if(prev)line(prev,pt,C[col[a]],2,.85);prev=pt}}
+ ctx.font='600 14px Geist,system-ui,sans-serif';
+ for(let a=0;a<3;a++){const ax=mv(R,E[a]),s=add(P,scl(ax,dm[a]/2)),e=add(P,scl(ax,dm[a]/2+0.6));line(s,e,C[col[a]],2.5,1);
+  const ec=tc(add(e,scl(ax,0.18)));if(ec[2]>NZ){const p=pr(ec);ctx.fillStyle=css(C[col[a]]);ctx.fillText(col[a],p[0]-4,p[1]+5)}}
+ const u=inputs(),fl=()=>reduce?0.55:0.45+Math.random()*0.25;
+ for(let i=0;i<3;i++)if(u[i]&&cfg.free[i]){const d=scl(E[i],-Math.sign(u[i])),b=scl(d,dm[i]/2);line(add(P,mv(R,b)),add(P,mv(R,add(b,scl(d,fl())))),C.accent,5,.9)}
+ for(let a=0;a<3;a++)if(u[3+a]&&cfg.free[3+a]){const b=a===0?1:0,c=cross(E[a],E[b]),s=Math.sign(u[3+a]);
+  for(const sd of[1,-1]){const r0=scl(E[b],sd*dm[b]/2),d=scl(c,-s*sd);line(add(P,mv(R,r0)),add(P,mv(R,add(r0,scl(d,fl())))),C.accent,4,.9)}}
+}
+
+function spark(i){const c=$('#c'+i),W=c.clientWidth,H=c.clientHeight;if(!W)return;const dpr=Math.min(2,devicePixelRatio||1);
+ if(c.width!==Math.round(W*dpr)){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}
+ const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+ const n=histN.n,h=hist[i];let mx=i<3?0.5:15;for(let k=0;k<n;k++)mx=Math.max(mx,Math.abs(h[k]));
+ g.strokeStyle=css(C.line);g.lineWidth=1;g.beginPath();g.moveTo(0,H/2);g.lineTo(W,H/2);g.stroke();
+ g.strokeStyle=css(C[AX[i].c]);g.lineWidth=1.6;g.beginPath();let pv=null;
+ for(let k=0;k<n;k++){const v=h[(histN.i-n+k+HN)%HN],x=W-(n-1-k)*W/(HN-1),y=H/2-v/mx*(H/2-3);
+  if(pv===null||(i>=3&&Math.abs(v-pv)>180))g.moveTo(x,y);else g.lineTo(x,y);pv=v}g.stroke()}
+
+const fmt=(v,d)=>(v<0?'−':v>0?'+':'')+Math.abs(v).toFixed(d);
+function ui(){
+ const an=angles(),I=inertia();
+ for(let i=0;i<6;i++){const r=i<3,val=r?S.p[i]:an[i-3]*180/Math.PI,rate=r?S.v[i]:S.w[i-3]*180/Math.PI;
+  $('#v'+i).textContent=r?fmt(val,2)+' m':fmt(val,1)+'°';$('#d'+i).textContent=r?fmt(rate,2)+' m/s':fmt(rate,1)+' °/s';spark(i)}
+ const sp=Math.hypot(...S.v),om=Math.hypot(...S.w),Hm=Math.hypot(I[0]*S.w[0],I[1]*S.w[1],I[2]*S.w[2]);
+ const ke=0.5*cfg.mass*sp*sp+0.5*(I[0]*S.w[0]**2+I[1]*S.w[1]**2+I[2]*S.w[2]**2);
+ $('#hud').innerHTML=`<span>Speed</span><span>${sp.toFixed(2)} m/s</span><span>Spin</span><span>${(om*180/Math.PI).toFixed(1)} °/s</span><span>Kinetic energy</span><span>${ke.toFixed(2)} J</span><span>|H|</span><span>${Hm.toFixed(2)} kg·m²/s</span><span>Time</span><span>${S.t.toFixed(1)} s</span>`;
+}
+function sample(now){if(paused||now-lastSample<1000/30)return;lastSample=now;const an=angles();
+ for(let i=0;i<6;i++)hist[i][histN.i]=i<3?S.p[i]:an[i-3]*180/Math.PI;histN.i=(histN.i+1)%HN;histN.n=Math.min(HN,histN.n+1)}
+
+syncDof();syncInert();
+let last=performance.now(),acc=0;
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;
+ if(!paused){acc+=dt*cfg.ts;const h=1/240;let n=0;while(acc>=h&&n<60){step(h);acc-=h;n++}if(n>=60)acc=0}
+ sample(now);render();ui();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
